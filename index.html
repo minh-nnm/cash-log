@@ -2449,21 +2449,40 @@ function refreshReportLabels(){
 }
 // Số tiền đang giữ của 1 sổ trong kỳ hiện tại (chưa quyết toán)
 const heldOf = book => balanceOf(readBook(book).filter(i => periodOf(i) === settlements.length));
+const capFirst = s => s.charAt(0).toUpperCase() + s.slice(1);
+// Câu "đang giữ" trong tin nhắn. Sổ bị âm (đã đưa nhiều hơn số đang có) thì nói "đã đưa dư",
+// không gửi số âm cho bố.
+function heldSentence(book){
+  const r = reportCfg(), to = r.to.toLowerCase(), held = heldOf(book);
+  if(book === 'luong'){
+    return held >= 0 ? `Lương của ${r.owner} ${r.me} đang giữ: ${fmtVND(held)}.`
+      : `${capFirst(r.me)} đã đưa dư lương của ${r.owner} ${fmtVND(-held)}.`;
+  }
+  return held >= 0 ? `Tổng ${r.me} đang giữ hộ ${to}: ${fmtVND(held)}.`
+    : `${capFirst(r.me)} đã đưa dư ${to} ${fmtVND(-held)}.`;
+}
+function splitMessage(amount, parts, name, date, note){
+  const r = reportCfg();
+  const desc = [];
+  if(parts.thu) desc.push(`${fmtVND(parts.thu)} tiền thu hộ`);
+  if(parts.luong) desc.push(`${fmtVND(parts.luong)} lương của ${r.owner}`);
+  return `${r.to} ơi, ${r.me} đã rút ${fmtVND(amount)} (${name}, ${fmtDateShort(date)})${note ? ' · ' + note : ''}: ${desc.join(' + ')}.\n`
+    + `${heldSentence('thu')}\n${heldSentence('luong')}`;
+}
 function reportMessage(item, book){
   const r = reportCfg(), to = r.to.toLowerCase();
   const amount = fmtVND(item.amount), date = fmtDateShort(item.date);
   const note = item.note ? ` · ${item.note}` : '';
-  const held = fmtVND(heldOf(book));
   if(book === 'luong'){
     const head = isOut(item)
       ? `${r.to} ơi, ${r.me} đã rút ${amount} tiền lương của ${r.owner} (${item.name}, ${date})${note}.`
       : `${r.to} ơi, lương của ${r.owner} về ${amount} (${item.name}, ${date})${note}.`;
-    return `${head}\nLương của ${r.owner} ${r.me} đang giữ: ${held}.`;
+    return `${head}\n${heldSentence(book)}`;
   }
   const head = isOut(item)
     ? `${r.to} ơi, ${r.me} đã rút ${amount} (${item.name}, ${date})${note}.`
     : `${r.to} ơi, ${r.me} vừa nhận ${amount} từ ${item.name} (${date})${note}.`;
-  return `${head}\nTổng ${r.me} đang giữ hộ ${to}: ${held}.`;
+  return `${head}\n${heldSentence(book)}`;
 }
 async function shareText(text, title){
   if(navigator.share){
@@ -2507,8 +2526,12 @@ function buildReceiptImage(item, book){
     y += rowH;
   });
   ctx.fillStyle = SHARE_C.band; ctx.fillRect(pad, y + 16, W - pad * 2, 2);
-  font(13, 600); text(luong ? `LƯƠNG CỦA ${r.owner.toUpperCase()} ĐANG GIỮ` : `ĐANG GIỮ HỘ ${r.to.toUpperCase()}`, pad, y + 54, SHARE_C.muted);
-  font(22, 800); text(fmtVND(heldOf(book)), W - pad, y + 56, SHARE_C.ink, 'right');
+  const held = heldOf(book);
+  const heldLabel = held >= 0
+    ? (luong ? `LƯƠNG CỦA ${r.owner.toUpperCase()} ĐANG GIỮ` : `ĐANG GIỮ HỘ ${r.to.toUpperCase()}`)
+    : (luong ? `ĐÃ ĐƯA DƯ LƯƠNG CỦA ${r.owner.toUpperCase()}` : `ĐÃ ĐƯA DƯ ${r.to.toUpperCase()}`);
+  font(13, 600); text(heldLabel, pad, y + 54, SHARE_C.muted);
+  font(22, 800); text(fmtVND(Math.abs(held)), W - pad, y + 56, SHARE_C.ink, 'right');
   font(12); text(`Tạo từ Sổ thu tiền · ${fmtDateShort(todayISO())}`, pad, y + 92, SHARE_C.muted);
   return new Promise(res => canvas.toBlob(res, 'image/png'));
 }
@@ -2555,7 +2578,7 @@ function todayReport(){
     lines.push('', s.book === 'luong' ? `Lương của ${r.owner}:` : 'Tiền thu hộ:');
     s.list.forEach(i => lines.push(`• ${isOut(i) ? 'Rút' : 'Nhận'} ${fmtVND(i.amount)} · ${i.name}${i.note ? ' · ' + i.note : ''}`));
   });
-  lines.push('', `Đang giữ hộ ${r.to.toLowerCase()}: ${fmtVND(heldThu)}`, `Lương của ${r.owner} đang giữ: ${fmtVND(heldLuong)}`);
+  lines.push('', heldSentence('thu'), heldSentence('luong'));
   return {
     sections,
     text: lines.join('\n'),
@@ -2565,8 +2588,8 @@ function todayReport(){
       sections,
       sectionTitle: book => book === 'luong' ? `Lương của ${r.owner}` : `Tiền thu hộ ${r.to.toLowerCase()}`,
       netLabel: 'Chênh lệch hôm nay',
-      footLabel: 'ĐANG GIỮ HỘ (CẢ 2 SỔ)',
-      footValue: heldThu + heldLuong,
+      footLabel: heldThu + heldLuong >= 0 ? 'ĐANG GIỮ HỘ (CẢ 2 SỔ)' : 'ĐÃ ĐƯA DƯ (CẢ 2 SỔ)',
+      footValue: Math.abs(heldThu + heldLuong),
     }),
   };
 }
@@ -2600,11 +2623,12 @@ async function shareTodayReport(){
 }
 
 // Thanh "Đã lưu · Báo cho Bố" hiện vài giây sau khi lưu
-function showSaved(id, book){
+function showSaved(id, book, label = 'Đã lưu', report = null){
   const bar = document.getElementById('snackbar');
+  bar.querySelector('span').textContent = label;
   document.getElementById('snackBtn').textContent = `Báo cho ${reportCfg().to}`;
-  document.getElementById('snackBtn').onclick = () => { bar.classList.remove('show'); reportItem(id, book); };
-  prepareReceipt(id, book);
+  document.getElementById('snackBtn').onclick = () => { bar.classList.remove('show'); report ? report() : reportItem(id, book); };
+  if(!report) prepareReceipt(id, book);
   bar.classList.add('show');
   clearTimeout(showSaved._t);
   showSaved._t = setTimeout(() => bar.classList.remove('show'), 6000);
@@ -2800,31 +2824,65 @@ async function handleSave(){
 
   if(!name){ showToast(`Nhập ${cfg.nameLabel.toLowerCase()}`); return; }
   if(!amount || amount <= 0){ showToast('Nhập số tiền hợp lệ'); return; }
+  // Cả 2 sổ cùng nằm trong 1 tài khoản ngân hàng: rút nhiều hơn số còn trong sổ này thì lấy phần
+  // thiếu từ sổ kia (nếu sổ kia đủ), để không sổ nào bị âm.
+  let split = null; // { part1: phần ghi ở sổ này, part2: phần ghi ở sổ kia, other }
   if(type === 'out'){
     const editing = items.find(i => i.id === editingId);
-    const balance = bookBalance(editingId, editing ? periodOf(editing) : settlements.length);
+    const period = editing ? periodOf(editing) : settlements.length;
+    const balance = bookBalance(editingId, period);
     if(amount > balance){
-      const ok = await showConfirm(`Số rút (${fmtVND(amount)}) lớn hơn số dư hiện tại (${fmtVND(balance)}). Vẫn lưu?`);
-      if(!ok) return;
+      const other = currentBook === 'thu' ? 'luong' : 'thu';
+      const otherBal = balanceOf(readBook(other).filter(i => periodOf(i) === period));
+      const part1 = Math.max(0, balance), part2 = amount - part1;
+      if(period === settlements.length && otherBal >= part2){
+        const here = `sổ ${BOOKS[currentBook].title}`, there = `sổ ${BOOKS[other].title}`;
+        const msg = part1 > 0
+          ? `${capFirst(here)} chỉ còn ${fmtVND(part1)}. Lấy ${fmtVND(part2)} còn thiếu từ ${there} (đang có ${fmtVND(otherBal)})?`
+          : `${capFirst(here)} không còn tiền. Ghi cả khoản rút ${fmtVND(amount)} vào ${there} (đang có ${fmtVND(otherBal)})?`;
+        if(!(await showConfirm(msg, `Lấy từ ${there}`))) return;
+        split = { part1, part2, other };
+      } else {
+        const ok = await showConfirm(`Số rút (${fmtVND(amount)}) lớn hơn số dư hiện tại (${fmtVND(balance)}). Vẫn lưu?`);
+        if(!ok) return;
+      }
     }
   }
 
-  if(editingId){
+  const newId = () => 'tx_' + Date.now() + '_' + Math.random().toString(36).slice(2,7);
+  const bothParts = split && split.part1 > 0;
+  const partNote = bothParts ? `${note ? note + ' · ' : ''}tách từ khoản rút ${fmtVND(amount)}` : note;
+  let savedId = null;
+  if(split && split.part1 === 0){
+    // Cả khoản chuyển sang sổ kia: bỏ khỏi sổ này nếu đang sửa
+    if(editingId) items = items.filter(i => i.id !== editingId);
+  } else if(editingId){
     const idx = items.findIndex(i => i.id === editingId);
     if(idx > -1){
-      items[idx] = { ...items[idx], name, amount, date, note, type };
+      items[idx] = { ...items[idx], name, amount: split ? split.part1 : amount, date, note: partNote, type };
     }
+    savedId = editingId;
   } else {
-    items.push({
-      id: 'tx_' + Date.now() + '_' + Math.random().toString(36).slice(2,7),
-      name, amount, date, note, type
-    });
+    savedId = newId();
+    items.push({ id: savedId, name, amount: split ? split.part1 : amount, date, note: partNote, type });
   }
-  const savedId = editingId || items[items.length - 1].id;
+  if(split){
+    const otherList = readBook(split.other);
+    otherList.push({ id: newId(), name, amount: split.part2, date, note: partNote, type: 'out' });
+    try{ localStorage.setItem(BOOKS[split.other].key, JSON.stringify(otherList)); }
+    catch(e){ showToast('Không lưu được, thử lại nhé'); return; }
+  }
+  const book = currentBook;
   await saveItems();
   closeSheet();
   render();
-  showSaved(savedId, currentBook);
+  if(split){
+    const parts = { [book]: split.part1, [split.other]: split.part2 };
+    const label = bothParts ? `Đã lưu: tách ${fmtVND(split.part1)} + ${fmtVND(split.part2)}` : `Đã lưu vào sổ ${BOOKS[split.other].title}`;
+    showSaved(null, book, label, () => shareText(splitMessage(amount, parts, name, date, note), `Báo cho ${reportCfg().to}`));
+  } else {
+    showSaved(savedId, book);
+  }
 }
 
 async function handleDelete(id){
