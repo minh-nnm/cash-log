@@ -2450,16 +2450,12 @@ function refreshReportLabels(){
 // Số tiền đang giữ của 1 sổ trong kỳ hiện tại (chưa quyết toán)
 const heldOf = book => balanceOf(readBook(book).filter(i => periodOf(i) === settlements.length));
 const capFirst = s => s.charAt(0).toUpperCase() + s.slice(1);
-// Câu "đang giữ" trong tin nhắn. Sổ bị âm (đã đưa nhiều hơn số đang có) thì nói "đã đưa dư",
-// không gửi số âm cho bố.
-function heldSentence(book){
-  const r = reportCfg(), to = r.to.toLowerCase(), held = heldOf(book);
-  if(book === 'luong'){
-    return held >= 0 ? `Lương của ${r.owner} ${r.me} đang giữ: ${fmtVND(held)}.`
-      : `${capFirst(r.me)} đã đưa dư lương của ${r.owner} ${fmtVND(-held)}.`;
-  }
-  return held >= 0 ? `Tổng ${r.me} đang giữ hộ ${to}: ${fmtVND(held)}.`
-    : `${capFirst(r.me)} đã đưa dư ${to} ${fmtVND(-held)}.`;
+// Tiền của cả 2 sổ nằm chung 1 tài khoản và đều qua tay bố, nên báo cho bố chỉ 1 con số:
+// tổng đang giữ của cả 2 sổ (kỳ hiện tại).
+const totalHeld = () => heldOf('thu') + heldOf('luong');
+function totalHeldSentence(){
+  const r = reportCfg();
+  return `Tổng ${r.me} đang giữ (cả 2 sổ): ${fmtVND(totalHeld())}.`;
 }
 function splitMessage(amount, parts, name, date, note){
   const r = reportCfg();
@@ -2467,7 +2463,7 @@ function splitMessage(amount, parts, name, date, note){
   if(parts.thu) desc.push(`${fmtVND(parts.thu)} tiền thu hộ`);
   if(parts.luong) desc.push(`${fmtVND(parts.luong)} lương của ${r.owner}`);
   return `${r.to} ơi, ${r.me} đã rút ${fmtVND(amount)} (${name}, ${fmtDateShort(date)})${note ? ' · ' + note : ''}: ${desc.join(' + ')}.\n`
-    + `${heldSentence('thu')}\n${heldSentence('luong')}`;
+    + totalHeldSentence();
 }
 function reportMessage(item, book){
   const r = reportCfg(), to = r.to.toLowerCase();
@@ -2477,12 +2473,12 @@ function reportMessage(item, book){
     const head = isOut(item)
       ? `${r.to} ơi, ${r.me} đã rút ${amount} tiền lương của ${r.owner} (${item.name}, ${date})${note}.`
       : `${r.to} ơi, lương của ${r.owner} về ${amount} (${item.name}, ${date})${note}.`;
-    return `${head}\n${heldSentence(book)}`;
+    return `${head}\n${totalHeldSentence()}`;
   }
   const head = isOut(item)
     ? `${r.to} ơi, ${r.me} đã rút ${amount} (${item.name}, ${date})${note}.`
     : `${r.to} ơi, ${r.me} vừa nhận ${amount} từ ${item.name} (${date})${note}.`;
-  return `${head}\n${heldSentence(book)}`;
+  return `${head}\n${totalHeldSentence()}`;
 }
 async function shareText(text, title){
   if(navigator.share){
@@ -2526,12 +2522,8 @@ function buildReceiptImage(item, book){
     y += rowH;
   });
   ctx.fillStyle = SHARE_C.band; ctx.fillRect(pad, y + 16, W - pad * 2, 2);
-  const held = heldOf(book);
-  const heldLabel = held >= 0
-    ? (luong ? `LƯƠNG CỦA ${r.owner.toUpperCase()} ĐANG GIỮ` : `ĐANG GIỮ HỘ ${r.to.toUpperCase()}`)
-    : (luong ? `ĐÃ ĐƯA DƯ LƯƠNG CỦA ${r.owner.toUpperCase()}` : `ĐÃ ĐƯA DƯ ${r.to.toUpperCase()}`);
-  font(13, 600); text(heldLabel, pad, y + 54, SHARE_C.muted);
-  font(22, 800); text(fmtVND(Math.abs(held)), W - pad, y + 56, SHARE_C.ink, 'right');
+  font(13, 600); text('TỔNG ĐANG GIỮ (CẢ 2 SỔ)', pad, y + 54, SHARE_C.muted);
+  font(22, 800); text(fmtVND(totalHeld()), W - pad, y + 56, SHARE_C.ink, 'right');
   font(12); text(`Tạo từ Sổ thu tiền · ${fmtDateShort(todayISO())}`, pad, y + 92, SHARE_C.muted);
   return new Promise(res => canvas.toBlob(res, 'image/png'));
 }
@@ -2572,13 +2564,12 @@ async function reportItem(id, book){
 function todayReport(){
   const r = reportCfg(), today = todayISO();
   const sections = bookSections(i => i.date === today);
-  const heldThu = heldOf('thu'), heldLuong = heldOf('luong');
   const lines = [`${r.to} ơi, hôm nay ${fmtDateShort(today)} ${r.me} báo:`];
   sections.forEach(s => {
     lines.push('', s.book === 'luong' ? `Lương của ${r.owner}:` : 'Tiền thu hộ:');
     s.list.forEach(i => lines.push(`• ${isOut(i) ? 'Rút' : 'Nhận'} ${fmtVND(i.amount)} · ${i.name}${i.note ? ' · ' + i.note : ''}`));
   });
-  lines.push('', heldSentence('thu'), heldSentence('luong'));
+  lines.push('', totalHeldSentence());
   return {
     sections,
     text: lines.join('\n'),
@@ -2588,8 +2579,8 @@ function todayReport(){
       sections,
       sectionTitle: book => book === 'luong' ? `Lương của ${r.owner}` : `Tiền thu hộ ${r.to.toLowerCase()}`,
       netLabel: 'Chênh lệch hôm nay',
-      footLabel: heldThu + heldLuong >= 0 ? 'ĐANG GIỮ HỘ (CẢ 2 SỔ)' : 'ĐÃ ĐƯA DƯ (CẢ 2 SỔ)',
-      footValue: Math.abs(heldThu + heldLuong),
+      footLabel: 'TỔNG ĐANG GIỮ (CẢ 2 SỔ)',
+      footValue: totalHeld(),
     }),
   };
 }
