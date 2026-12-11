@@ -1338,6 +1338,60 @@ function showToast(msg){
 }
 
 let confirmResolve = null;
+// ---- Nút quay lại (Android) ----
+// Mỗi bảng đang mở có 1 mục trong lịch sử trình duyệt: quay lại sẽ đóng bảng trên cùng thay vì
+// thoát app. Ở màn hình chính, lần quay lại đầu chỉ nhắc, lần thứ hai mới thoát.
+// Mục "chặn" ở màn hình chính chỉ được thêm khi người dùng chạm vào app, vì Chrome bỏ qua các mục
+// lịch sử tạo ra khi chưa có thao tác của người dùng.
+const overlayStack = [];
+let rootGuard = false;
+let ignorePops = 0;
+let pendingBack = 0;
+const OVERLAY_CLOSERS = {
+  sheet: () => closeSheet(), settings: () => closeSettings(), confirm: () => closeConfirm(false),
+  settle: () => closeSettle(), result: () => closeResult(), stats: () => closeStats(),
+  period: () => closePeriodSheet(), lock: () => hideLock(),
+};
+function ensureRootGuard(){
+  if(rootGuard) return;
+  rootGuard = true;
+  history.pushState({ cashLog: 'root' }, '');
+}
+function overlayOpened(id){
+  if(overlayStack.includes(id)) return;
+  ensureRootGuard();
+  overlayStack.push(id);
+  history.pushState({ cashLog: id }, '');
+}
+// Bảng đóng bằng nút/nền mờ: bỏ mục lịch sử của nó (gộp nhiều lần đóng liền nhau thành 1 bước lùi)
+function overlayClosed(id){
+  const i = overlayStack.lastIndexOf(id);
+  if(i === -1) return;
+  overlayStack.splice(i, 1);
+  if(pendingBack++ === 0){
+    queueMicrotask(() => {
+      const n = pendingBack;
+      pendingBack = 0;
+      ignorePops++;
+      history.go(-n);
+    });
+  }
+}
+window.addEventListener('popstate', () => {
+  if(ignorePops){ ignorePops--; return; }
+  if(overlayStack.length){
+    const id = overlayStack.pop();
+    OVERLAY_CLOSERS[id]();
+    return;
+  }
+  // Đã ở màn hình chính: mục chặn vừa bị bỏ, lần quay lại tiếp theo sẽ thoát app
+  rootGuard = false;
+  showToast('Nhấn quay lại lần nữa để thoát');
+});
+// Chạm vào app thì đặt lại mục chặn (nếu chưa có)
+document.addEventListener('pointerdown', ensureRootGuard, true);
+document.addEventListener('keydown', ensureRootGuard, true);
+
 function showConfirm(msg, okLabel = 'Đồng ý'){
   return new Promise(resolve => {
     confirmResolve = resolve;
@@ -1345,6 +1399,7 @@ function showConfirm(msg, okLabel = 'Đồng ý'){
     document.getElementById('confirmOkBtn').textContent = okLabel;
     document.getElementById('confirmBackdrop').classList.add('open');
     document.getElementById('confirmSheet').classList.add('open');
+    overlayOpened('confirm');
   });
 }
 function closeConfirm(result){
@@ -1352,6 +1407,7 @@ function closeConfirm(result){
   document.getElementById('confirmSheet').classList.remove('open');
   if(confirmResolve) confirmResolve(result);
   confirmResolve = null;
+  overlayClosed('confirm');
 }
 
 function openSettings(){
@@ -1362,10 +1418,12 @@ function openSettings(){
   prepareTodayImage();
   document.getElementById('settingsBackdrop').classList.add('open');
   document.getElementById('settingsSheet').classList.add('open');
+  overlayOpened('settings');
 }
 function closeSettings(){
   document.getElementById('settingsBackdrop').classList.remove('open');
   document.getElementById('settingsSheet').classList.remove('open');
+  overlayClosed('settings');
 }
 
 function csvEscape(val){
@@ -1882,10 +1940,12 @@ function openPeriodSheet(){
   }
   document.getElementById('periodBackdrop').classList.add('open');
   document.getElementById('periodSheet').classList.add('open');
+  overlayOpened('period');
 }
 function closePeriodSheet(){
   document.getElementById('periodBackdrop').classList.remove('open');
   document.getElementById('periodSheet').classList.remove('open');
+  overlayClosed('period');
 }
 
 // Tóm tắt 1 kỳ (gộp 2 sổ) để hiển thị và chia sẻ
@@ -2092,10 +2152,12 @@ function openResult(k){
   prepareShareImage(k);
   document.getElementById('resultBackdrop').classList.add('open');
   document.getElementById('resultSheet').classList.add('open');
+  overlayOpened('result');
 }
 function closeResult(){
   document.getElementById('resultBackdrop').classList.remove('open');
   document.getElementById('resultSheet').classList.remove('open');
+  overlayClosed('result');
 }
 
 // ---- Thống kê ----
@@ -2229,12 +2291,14 @@ function openStats(){
   statsScope = 'period'; // mỗi lần mở luôn bắt đầu từ kỳ đang chọn
   document.getElementById('statsBackdrop').classList.add('open');
   document.getElementById('statsSheet').classList.add('open');
+  overlayOpened('stats');
   // Vẽ sau khi bảng hiện ra để đo đúng chiều rộng biểu đồ
   requestAnimationFrame(renderStats);
 }
 function closeStats(){
   document.getElementById('statsBackdrop').classList.remove('open');
   document.getElementById('statsSheet').classList.remove('open');
+  overlayClosed('stats');
 }
 
 // ---- Khóa bằng mã PIN ----
@@ -2283,12 +2347,15 @@ function showLock(mode, sub){
   document.getElementById('lockForgot').style.display = mode === 'unlock' ? '' : 'none';
   document.getElementById('lockCancel').style.display = mode === 'unlock' ? 'none' : '';
   document.documentElement.setAttribute('data-locked', '');
+  // Đang đặt/đổi mã thì nút quay lại = Hủy; màn mở khóa thì quay lại không mở được khóa
+  if(mode !== 'unlock') overlayOpened('lock');
   renderPinDots();
 }
 function hideLock(){
   lockMode = null;
   pinEntry = '';
   document.documentElement.removeAttribute('data-locked');
+  overlayClosed('lock');
 }
 function renderPinDots(){
   document.querySelectorAll('#pinDots i').forEach((d, i) => d.classList.toggle('on', i < pinEntry.length));
@@ -2561,10 +2628,12 @@ function openSettle(){
     .map(([k, v]) => `<div class="line"><span>${k}</span><span class="num">${v}</span></div>`).join('');
   document.getElementById('settleBackdrop').classList.add('open');
   document.getElementById('settleSheet').classList.add('open');
+  overlayOpened('settle');
 }
 function closeSettle(){
   document.getElementById('settleBackdrop').classList.remove('open');
   document.getElementById('settleSheet').classList.remove('open');
+  overlayClosed('settle');
 }
 
 function writeBooks(thu, luong){
@@ -2712,11 +2781,13 @@ function openSheet(edit, type = 'in'){
   setFormType(type);
   document.getElementById('backdrop').classList.add('open');
   document.getElementById('sheet').classList.add('open');
+  overlayOpened('sheet');
   setTimeout(() => document.getElementById('fName').focus(), 200);
 }
 function closeSheet(){
   document.getElementById('backdrop').classList.remove('open');
   document.getElementById('sheet').classList.remove('open');
+  overlayClosed('sheet');
 }
 
 async function handleSave(){
