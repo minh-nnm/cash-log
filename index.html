@@ -1617,15 +1617,11 @@ function parseTransactionText(rawText){
   }
   if(!date) date = findDates(lines.join(' '))[0] || '';
 
-  // --- Loại: dấu của số tiền là chắc nhất, sau đó mới đến từ khóa ---
+  // --- Loại: ảnh quét gần như luôn là biên lai người khác chuyển cho mình. Biên lai của người
+  // chuyển có dấu "−" và dòng "Người nhận" (là mình) nhưng vẫn là tiền mình NHẬN, nên mặc định Thu;
+  // chỉ coi là Rút khi ảnh ghi rõ rút tiền mặt / ATM.
   const text = norm.join(' ');
-  let type = 'in';
-  if(best && /[-−]/.test(best.sign)) type = 'out';
-  else if(!(best && best.sign === '+')){
-    const outKw = ['ghi no', 'rut tien', 'da chuyen', 'thanh toan', 'nguoi nhan'];
-    const inKw = ['ghi co', 'nhan tien', 'tien vao', 'nguoi chuyen', 'nguoi gui'];
-    if(outKw.some(k => text.includes(k)) && !inKw.some(k => text.includes(k))) type = 'out';
-  }
+  const type = /\brut tien\b|\batm\b/.test(text) ? 'out' : 'in';
 
   // Giá trị của 1 nhãn: phần sau nhãn trên cùng dòng, hoặc dòng kế tiếp nếu nhãn đứng riêng
   const valueOf = (keys, multiLine) => {
